@@ -328,6 +328,7 @@ Why Go: a single compiled binary per platform (Linux ELF and Windows EXE), no ru
 - Unsupported characters (Part 1, 1.11 item 3, plus any non-ASCII without a mapping): configurable action, "warn", "strip", or "error", plus a substitution table.
 - Unicode mappings built in: ¢ to 0xBF, ½ to 0xF8, ¼ to 0xF7. The user does not care much about ½ and ¼.
 - Markdown that leans on unavailable characters (code blocks, tables with `|`, raw HTML) should produce warnings.
+- Lists: `  - item` (two spaces, dash, space) and `  1. item`. Each nested level adds 2 spaces. Wrapped lines go back to the left margin, with no hanging indent. A hanging indent made of spaces breaks when the PWP rewraps an edited paragraph. Revisit this if the PWP's own indent or justification options turn out to be usable (see 2.5).
 
 Draft `default.json` (field names are a suggestion; finalize in the next session):
 
@@ -356,7 +357,8 @@ Draft `default.json` (field names are a suggestion; finalize in the next session
 - 15 pitch: confirm slot index 2 and the 90/91 character widths.
 - Section header field at 0x1E: last-block length or cursor offset. Last-block length works.
 - Unknown codes FF 01 FF, 07, FF 80 00 00 80 FF, FF 08 FF. Not needed for the converter.
-- Lists, block quotes, horizontal rules, tabs vs spaces for indentation: not designed yet.
+- PWP indent / justification options: the user will look at them on the machine and bring a test document if they are worth using. They could give lists a real hanging indent.
+- Block quotes and horizontal rules: planned as a 4-space first-line indent and a full-width line of `-`. Not reviewed yet.
 - Paragraph spacing: the tests used a blank line (two hard returns) between paragraphs.
 
 ## 2.6 Test fixtures (testdata/)
@@ -391,4 +393,21 @@ All files are real PWP output unless marked "generated". File names are the orig
 
 ## 2.8 Tools
 
-- `tools/pwp_dump.py`: Python script that prints the file header, each section header (decoded), each block header, and the joined text of each section. Usage: `python3 tools/pwp_dump.py <Pnnnnnnn.BIN>...`. A Go equivalent (`pwpdump` subcommand or separate tool) would be useful for tests and debugging.
+- `tools/pwp_dump.py`: Python script that prints the file header, each section header (decoded), each block header, and the joined text of each section. Usage: `python3 tools/pwp_dump.py <Pnnnnnnn.BIN>...`.
+- `pwp.Dump` (Go) prints the same output. A test checks it against the Python script on every page fixture. It will be the `md2pwp dump` subcommand.
+- Test documents for the machine: `PWP_OUT=$PWD/out go test ./... -run TestWriteTestDocs` writes them to `out/`. `out/` is used to move files between the dev and test computers.
+
+## 2.9 Status (2026-12-08)
+
+Code layout (kept deliberately shallow): `main.go` + `default.json` at the root (not written yet); `convert/convert.go` (character mapping, word wrap, attribute codes, sections, plain text); `pwp/pwp.go` (write, parse, dump, §1.16 checks; templates in `pwp/template/`).
+
+Done:
+- `pwp`: output is byte-identical to `testl_generated/P0000001.BIN`, except the header fields taken from the `testl_pwp_saved` template. Synthetic addresses follow the golden pattern: each section's blocks start on a 0x1000 boundary, 0x100 apart.
+- `convert`: reproduces the golden section text from paragraphs, including the wrap points. Attributes are turned off in reverse order. An attribute that does not continue onto the next line is turned off before the soft return.
+
+Waiting for tests on the PWP (all in `out/`):
+- TESTL2: TESTL rewritten by the Go code. Should load like TESTL.
+- TESTM / TESTM12 / TESTM15: one P0000001.BIN with 10 alternating sections, 152 / 132 / 112 lines, at pitch 10 / 12 / 15. Does a multi-section page file longer than 54 lines load, and where do the page breaks fall at each pitch? TESTM15 also tests font slot 2 and the 90-column wrap. TESTM also has an underline that continues across a soft return, which is untested. If TESTM fails, make a variant without it to isolate the cause.
+
+Next: Milestone 3. Markdown with goldmark, config loading (embedded `default.json`, `config.json` next to the executable, `DisallowUnknownFields`), and the CLI `md2pwp in.md [-o DIR] [--pitch N] [--dump-config]` plus `md2pwp dump FILE...`. Add pagination to `pwp` only if TESTM fails.
+
