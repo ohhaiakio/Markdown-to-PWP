@@ -1,6 +1,4 @@
-// Package convert turns text into PWP documents: character mapping, word
-// wrap, attribute codes and centered/normal sections. Section numbers in
-// comments (§1.x) refer to CLAUDE.md Part 1.
+// Package convert turns text into PWP documents: character mapping, wrap, attributes, sections.
 package convert
 
 import (
@@ -102,9 +100,7 @@ func (c *Converter) warnf(line int, format string, args ...any) {
 	c.Warnings = append(c.Warnings, fmt.Sprintf("line %d: ", line)+fmt.Sprintf(format, args...))
 }
 
-// mapRune returns the PWP bytes for one character (§1.11): a substitution
-// from the config first, then the built-in mappings, then the
-// unsupported_chars action.
+// mapRune returns the PWP bytes for one character: config substitution, then built-ins (§1.11).
 func (c *Converter) mapRune(r rune, line int) []byte {
 	if s, ok := c.Cfg.Substitutions[string(r)]; ok {
 		var out []byte
@@ -264,10 +260,8 @@ func switchStyle(out []byte, cur *Style, next Style, offOnly bool) []byte {
 	return out
 }
 
-// encode makes the PWP bytes of a paragraph's lines. Attribute codes are
-// written only where the style changes; all attributes are off at each hard
-// return, and an attribute that does not continue on the next line is turned
-// off before the soft return.
+// encode makes the PWP bytes of a paragraph's lines, with attribute codes only at style changes.
+// Attributes are closed before each hard return, and before a soft return if they don't continue.
 func encode(lines []line, padTo int) []byte {
 	var out []byte
 	var cur Style
@@ -298,9 +292,7 @@ func encode(lines []line, padTo int) []byte {
 	return out
 }
 
-// Document converts paragraphs into a PWP document. Consecutive centered
-// paragraphs share one section; the blank line after a centered paragraph
-// stays in its section (§1.9).
+// Document converts paragraphs into a PWP document, one section per centered/normal run (§1.9).
 func (c *Converter) Document(paras []Para) (pwp.Document, error) {
 	if err := c.Cfg.Validate(); err != nil {
 		return pwp.Document{}, err

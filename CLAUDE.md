@@ -411,3 +411,5 @@ Waiting for tests on the PWP (all in `out/`):
 
 Next: Milestone 3. Markdown with goldmark, config loading (embedded `default.json`, `config.json` next to the executable, `DisallowUnknownFields`), and the CLI `md2pwp in.md [-o DIR] [--pitch N] [--dump-config]` plus `md2pwp dump FILE...`. Add pagination to `pwp` only if TESTM fails.
 
+Milestone 3 also writes README.md in ASD-STE100 style, with no conversational text. It must name the target model (Smith Corona PWP 425) and state the limitations: the character set, no italic, 720 KB disk formatted on the PWP, 8-character document names, untested 15 pitch, wrapped list items go back to the margin, and the warnings for code blocks, tables and HTML.
+

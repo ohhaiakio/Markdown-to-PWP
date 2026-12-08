@@ -1,6 +1,4 @@
-// Package pwp reads and writes Smith Corona PWP document files.
-// The format is defined in CLAUDE.md Part 1; section numbers in comments
-// (§1.x) refer to it.
+// Package pwp reads and writes Smith Corona PWP files (format: CLAUDE.md Part 1, cited as §1.x).
 package pwp
 
 import (
