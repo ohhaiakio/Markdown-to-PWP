@@ -176,6 +176,43 @@ func TestTestM(t *testing.T) {
 	}
 }
 
+// TestPagesMatchPWP compares our pages of TESTM12 with the PWP's re-save of it.
+func TestPagesMatchPWP(t *testing.T) {
+	dir := "../testdata/testm12_pwp_saved"
+	list, err := os.ReadFile(filepath.Join(dir, "PAGELIST.BIN"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := Converter{Cfg: testConfig(12)}
+	doc, err := c.Document(testmParas())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := pwp.Paginate(doc.Sections)
+	if len(pages) != len(list)/16 {
+		t.Fatalf("%d pages, PWP has %d", len(pages), len(list)/16)
+	}
+	// Compare (centered, lines) of each section; the user's edit did not change line counts.
+	shape := func(centered bool, text []byte) string { return fmt.Sprintf("%v/%d ", centered, pwp.Lines(text)) }
+	for i, secs := range pages {
+		num := int(list[16*i+11]) | int(list[16*i+10])<<8
+		data, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("P%07d.BIN", num)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got, want string
+		for _, s := range secs {
+			got += shape(s.Centered, s.Text)
+		}
+		for _, s := range pwp.Parse(data).Sections {
+			want += shape(s.Header[0x23]&0x40 != 0, s.Text)
+		}
+		if got != want {
+			t.Errorf("page %d:\n got %s\nwant %s", i+1, got, want)
+		}
+	}
+}
+
 // TestWriteTestDocs writes documents for loading on the PWP when PWP_OUT is
 // set: PWP_OUT=/path go test ./convert -run TestWriteTestDocs
 func TestWriteTestDocs(t *testing.T) {
@@ -183,7 +220,7 @@ func TestWriteTestDocs(t *testing.T) {
 	if out == "" {
 		t.Skip("PWP_OUT not set")
 	}
-	for name, pitch := range map[string]int{"TESTM": 10, "TESTM12": 12, "TESTM15": 15} {
+	for name, pitch := range map[string]int{"TESTP": 10, "TESTP12": 12, "TESTP15": 15} {
 		c := Converter{Cfg: testConfig(pitch)}
 		doc, err := c.Document(testmParas())
 		if err != nil {

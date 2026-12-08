@@ -187,8 +187,39 @@ func Check(doc Document) []error {
 
 var be = binary.BigEndian
 
-// BuildPage makes the bytes of page file P0000001.BIN (§1.15 step 4).
-func BuildPage(doc Document) ([]byte, error) {
+const linesPerPage = 54 // §1.14 item 1
+
+// Paginate divides sections into pages of 54 lines, at line boundaries, as the PWP does.
+func Paginate(secs []Section) [][]Section {
+	var pages [][]Section
+	var page []Section
+	n := 0
+	for _, s := range secs {
+		start := 0
+		for i := 0; i < len(s.Text); {
+			l := tokenLen(s.Text, i)
+			i += l
+			if (l == 1 && s.Text[i-1] == HardReturn) || (l == 3 && s.Text[i-2] == HardReturn) {
+				n++
+				if n == linesPerPage && i < len(s.Text) {
+					page = append(page, Section{s.Centered, s.Text[start:i]})
+					pages, page, n, start = append(pages, page), nil, 0, i
+				}
+			}
+		}
+		page = append(page, Section{s.Centered, s.Text[start:]})
+		if n == linesPerPage {
+			pages, page, n = append(pages, page), nil, 0
+		}
+	}
+	if len(page) > 0 {
+		pages = append(pages, page)
+	}
+	return pages
+}
+
+// BuildPages makes the bytes of each page file, P0000001.BIN first (§1.15 step 4).
+func BuildPages(doc Document) ([][]byte, error) {
 	slot, _, _, err := PitchInfo(doc.Pitch)
 	if err != nil {
 		return nil, err
@@ -196,115 +227,146 @@ func BuildPage(doc Document) ([]byte, error) {
 	if len(doc.Sections) == 0 {
 		return nil, errors.New("document has no sections")
 	}
-	const page = 1
-
-	// Synthetic addresses (§1.2 item 4), in the pattern of the golden file:
-	// the blocks of each section start on a 0x1000 boundary, 0x100 apart.
-	type sec struct {
-		blocks [][]byte
-		addrs  []uint32
-	}
-	secs := make([]sec, len(doc.Sections))
-	addr := uint32(0x30000)
 	for i, s := range doc.Sections {
 		if len(s.Text) == 0 {
 			return nil, fmt.Errorf("section %d is empty", i+1)
 		}
-		secs[i].blocks = splitBlocks(s.Text)
-		for range secs[i].blocks {
-			secs[i].addrs = append(secs[i].addrs, addr)
-			addr += 0x100
-		}
-		addr = (addr + 0xFFF) &^ 0xFFF
 	}
+	pages := Paginate(doc.Sections)
 
-	out := append([]byte(nil), headerTemplate...)
-	be.PutUint32(out[0x10:], page)
-	out[0x2A] = slot
-	out[0x2D] = slot
-	be.PutUint32(out[0x44:], 0)
+	// Synthetic addresses (§1.2 item 4): each section's blocks start on a 0x1000 boundary.
+	type sec struct {
+		Section
+		blocks [][]byte
+		addrs  []uint32
+	}
+	addr := uint32(0x30000)
+	var out [][]byte
+	for pi, secs := range pages {
+		page := pi + 1
+		ss := make([]sec, len(secs))
+		for i, s := range secs {
+			ss[i] = sec{Section: s, blocks: splitBlocks(s.Text)}
+			for range ss[i].blocks {
+				ss[i].addrs = append(ss[i].addrs, addr)
+				addr += 0x100
+			}
+			addr = (addr + 0xFFF) &^ 0xFFF
+		}
 
-	y := firstY
-	for i, s := range doc.Sections {
-		h := make([]byte, sectionHeaderLen)
-		num := i + 1
-		last := len(secs[i].blocks) - 1
-		if i+1 < len(doc.Sections) {
-			be.PutUint32(h[0x00:], secs[i+1].addrs[0])
-			be.PutUint16(h[0x08:], page)
-			be.PutUint16(h[0x0A:], uint16(num+1))
-		} else {
-			copy(h[0x06:0x0C], []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
-		}
-		be.PutUint16(h[0x04:], uint16(num))
-		if i > 0 {
-			be.PutUint16(h[0x0E:], page)
-			be.PutUint16(h[0x10:], uint16(num-1))
-		} else {
-			copy(h[0x0C:0x12], []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
-		}
-		height := Lines(s.Text) * lineHeight
-		be.PutUint16(h[0x12:], 0x0168)
-		be.PutUint16(h[0x14:], uint16(y))
-		be.PutUint16(h[0x16:], 0x0708)
-		be.PutUint16(h[0x18:], uint16(height))
-		be.PutUint32(h[0x1A:], secs[i].addrs[last])
-		be.PutUint16(h[0x1E:], uint16(len(secs[i].blocks[last])))
-		flags := uint16(flagNormal)
-		if s.Centered {
-			flags = flagCentered
-		}
-		be.PutUint16(h[0x22:], flags)
-		h[0x24], h[0x25] = 0xFF, 0xFF
-		out = append(out, h...)
-		y += height
+		f := append([]byte(nil), headerTemplate...)
+		be.PutUint32(f[0x10:], uint32(page))
+		f[0x2A] = slot
+		f[0x2D] = slot
+		be.PutUint32(f[0x44:], 0)
 
-		for j, text := range secs[i].blocks {
-			b := make([]byte, blockLen)
-			if j < last {
-				be.PutUint32(b[0x00:], secs[i].addrs[j+1])
+		// Links name (page, section); sections are numbered from 1 on each page.
+		y := firstY
+		for i, s := range ss {
+			h := make([]byte, sectionHeaderLen)
+			num := i + 1
+			last := len(s.blocks) - 1
+			be.PutUint16(h[0x04:], uint16(num))
+			switch {
+			case i+1 < len(ss):
+				be.PutUint32(h[0x00:], ss[i+1].addrs[0])
+				be.PutUint16(h[0x08:], uint16(page))
+				be.PutUint16(h[0x0A:], uint16(num+1))
+			case page < len(pages):
+				be.PutUint16(h[0x08:], uint16(page+1))
+				be.PutUint16(h[0x0A:], 1)
+			default:
+				copy(h[0x06:0x0C], []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
 			}
-			if j > 0 {
-				be.PutUint32(b[0x04:], secs[i].addrs[j-1])
+			switch {
+			case i > 0:
+				be.PutUint16(h[0x0E:], uint16(page))
+				be.PutUint16(h[0x10:], uint16(num-1))
+			case page > 1:
+				be.PutUint16(h[0x0E:], uint16(page-1))
+				be.PutUint16(h[0x10:], uint16(len(pages[page-2])))
+			default:
+				copy(h[0x0C:0x12], []byte{0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
 			}
-			// All text in the back part; the gap is spaces (§1.10 items 7, 8).
-			be.PutUint16(b[0x0A:], uint16(len(text)))
-			for k := blockHeaderLen; k < blockLen-len(text); k++ {
-				b[k] = ' '
+			height := Lines(s.Text) * lineHeight
+			be.PutUint16(h[0x12:], 0x0168)
+			be.PutUint16(h[0x14:], uint16(y))
+			be.PutUint16(h[0x16:], 0x0708)
+			be.PutUint16(h[0x18:], uint16(height))
+			be.PutUint32(h[0x1A:], s.addrs[last])
+			be.PutUint16(h[0x1E:], uint16(len(s.blocks[last])))
+			flags := uint16(flagNormal)
+			if s.Centered {
+				flags = flagCentered
 			}
-			copy(b[blockLen-len(text):], text)
-			out = append(out, b...)
+			be.PutUint16(h[0x22:], flags)
+			h[0x24], h[0x25] = 0xFF, 0xFF
+			f = append(f, h...)
+			y += height
+
+			for j, text := range s.blocks {
+				b := make([]byte, blockLen)
+				if j < last {
+					be.PutUint32(b[0x00:], s.addrs[j+1])
+				}
+				if j > 0 {
+					be.PutUint32(b[0x04:], s.addrs[j-1])
+				}
+				// All text in the back part; the gap is spaces (§1.10 items 7, 8).
+				be.PutUint16(b[0x0A:], uint16(len(text)))
+				for k := blockHeaderLen; k < blockLen-len(text); k++ {
+					b[k] = ' '
+				}
+				copy(b[blockLen-len(text):], text)
+				f = append(f, b...)
+			}
 		}
+		out = append(out, f)
 	}
 	return out, nil
 }
 
-// pagelistOnePage is the PAGELIST.BIN entry for one page (§1.5 item 4).
-var pagelistOnePage = []byte{0, 0, 0, 0, 0x00, 0x03, 0x11, 0xF6, 0, 0, 0, 1, 0, 0, 0, 0}
+// pagelist makes PAGELIST.BIN: one entry per page, as in §1.5 item 4.
+func pagelist(n int) []byte {
+	out := make([]byte, 16*n)
+	for i := range n {
+		e := out[16*i:]
+		be.PutUint32(e[0x04:], 0x000311F6+uint32(i)*0x60)
+		be.PutUint32(e[0x08:], uint32(i+1))
+	}
+	return out
+}
 
-// WriteDir writes a document directory: GLOBALS.BIN, PAGELIST.BIN and
-// P0000001.BIN (§1.15). It runs Check first and writes nothing on errors.
+// WriteDir writes a document directory (§1.15). It runs Check first and writes nothing on errors.
 func WriteDir(dir string, doc Document) error {
 	if errs := Check(doc); len(errs) > 0 {
 		return errors.Join(errs...)
 	}
-	page, err := BuildPage(doc)
+	pages, err := BuildPages(doc)
 	if err != nil {
 		return err
 	}
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	files := []struct {
-		name string
-		data []byte
-	}{
-		{"GLOBALS.BIN", globalsTemplate},
-		{"PAGELIST.BIN", pagelistOnePage},
-		{"P0000001.BIN", page},
+	// Remove page files from an earlier conversion into the same directory.
+	old, _ := filepath.Glob(filepath.Join(dir, "P[0-9][0-9][0-9][0-9][0-9][0-9][0-9].BIN"))
+	for _, f := range old {
+		if err := os.Remove(f); err != nil {
+			return err
+		}
 	}
-	for _, f := range files {
-		if err := os.WriteFile(filepath.Join(dir, f.name), f.data, 0o644); err != nil {
+	write := func(name string, data []byte) error {
+		return os.WriteFile(filepath.Join(dir, name), data, 0o644)
+	}
+	if err := write("GLOBALS.BIN", globalsTemplate); err != nil {
+		return err
+	}
+	if err := write("PAGELIST.BIN", pagelist(len(pages))); err != nil {
+		return err
+	}
+	for i, p := range pages {
+		if err := write(fmt.Sprintf("P%07d.BIN", i+1), p); err != nil {
 			return err
 		}
 	}

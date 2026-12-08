@@ -47,7 +47,8 @@ If a statement has no label, it is CONFIRMED.
 | Pnnnnnnn.BIN | Variable | One page of text. "nnnnnnn" is the page number, 7 decimal digits. |
 
 7. A document can have one page file with the name P0000000.BIN. The PWP loads it and divides the text into pages. (CONFIRMED: a 97-line document in one P0000000.BIN loaded correctly.)
-8. When the PWP saves a document, it writes page files that start at P0000001.BIN. It writes one page file for each page.
+8. When the PWP saves a document, it writes one page file for each page.
+9. The number in a page file name identifies the page. It does not give the page order. PAGELIST.BIN gives the page order (see 1.5). (CONFIRMED: the PWP saved TESTM12 as P0000002.BIN, P0000003.BIN and P0000004.BIN, and deleted P0000001.BIN from the disk.)
 
 ## 1.4 GLOBALS.BIN
 
@@ -92,6 +93,8 @@ If a statement has no label, it is CONFIRMED.
 3. The page number agrees with the number in the page file name.
 4. To write a one-page document as P0000001.BIN, use this entry:
    `00 00 00 00 00 03 11 F6 00 00 00 01 00 00 00 00`
+5. The entries are in page order. The PWP writes one entry for each page file. (CONFIRMED)
+6. To write a document with n pages, write n entries. Entry k has the page number k at 0x08. The other fields are the same as in item 4, but with a different synthetic address at 0x04. (INFERRED. Test document: TESTP.)
 
 ## 1.6 Page file structure
 
@@ -127,7 +130,7 @@ If a statement has no label, it is CONFIRMED.
 | 0x2B | 2 bytes | 0x00 | UNKNOWN |
 | 0x2D | u8 | Font slot index. Write the same value as 0x2A. | CONFIRMED for slots 0 and 1 |
 | 0x2E | 2 bytes | 0x00 | UNKNOWN |
-| 0x30 | 6 bytes | 00 01 00 00 00 01 | UNKNOWN. Page 2 of a 2-page save has 00 01 00 01 00 01. |
+| 0x30 | 6 bytes | 00 01 00 00 00 01 | UNKNOWN. The byte at 0x33 is 0 or 1 in PWP saves. The value is not related to the page position. The PWP loads both values. |
 | 0x36 | u32 | Memory address | CONFIRMED |
 | 0x3A | 6 bytes | 0x00 | UNKNOWN |
 | 0x40 | u16 | 0x000C (12) | UNKNOWN. Possibly the line height in points. |
@@ -161,7 +164,13 @@ Rules:
 2. The vertical start of each other section is the vertical start of the previous section plus the height of the previous section.
 3. Height = number of lines x 12. (CONFIRMED for single line spacing at pitch 10 and 12.)
 4. Number of lines = number of hard returns + number of soft returns + 1 if the section text does not end with a hard return or a soft return.
-5. Older files from P0000000.BIN have one section with section number 0, both links FF FF FF FF FF FF, and next-section address 0. The PWP loads this form. New files must use the numbered form above.
+5. Sections that are on different pages are linked. The link contains the page number of the other section. (CONFIRMED in PWP saves.)
+   1. The last section of a page: the next-section address is 0. The link to the next section contains the next page number and the number of the first section on that page.
+   2. The first section of a page: the link to the previous section contains the previous page number and the number of the last section on that page.
+   3. The last section of the last page: the next link is FF FF FF FF FF FF.
+6. A section number identifies a section only on its page. Different pages can use the same numbers. The PWP does not always start at 1. Generated files start at 1 on each page. (INFERRED as satisfactory. Test document: TESTP.)
+7. The vertical start of the first section of each page is 72.
+8. Older files from P0000000.BIN have one section with section number 0, both links FF FF FF FF FF FF, and next-section address 0. The PWP loads this form. New files must use the numbered form above.
 
 ## 1.9 Section flags
 
@@ -261,23 +270,27 @@ Rules for attributes:
 
 ## 1.14 Pages
 
-1. A page has 54 lines at single line spacing. (CONFIRMED at pitch 10.)
+1. A page has 54 lines at single line spacing. (CONFIRMED at pitch 10 and 12. INFERRED at pitch 15.)
 2. The PWP divides pages at a line boundary. A paragraph can continue on the next page.
+   1. If a section continues on the next page, the PWP divides it into two sections. Both sections have the same flags.
+   2. A line that ends with a soft return can be the last line of a page. The soft return stays at the end of the page.
 3. A text that is longer than one page loads correctly from one page file with 1 section. The PWP makes the pages when it saves. (CONFIRMED for P0000000.BIN with the older section form.)
-4. A generated multi-section page file with more than 54 lines is not tested. (UNKNOWN)
+4. One generated page file with 10 sections and more than 54 lines loads correctly at pitch 10, 12 and 15. The PWP makes the pages when it saves. (CONFIRMED: TESTM, TESTM12, TESTM15.)
+5. Generated files divide the text into pages of 54 lines with the method in item 2. Each page is one page file. (The page breaks agree with the PWP save of TESTM12. Loading on the PWP is not tested. Test document: TESTP.)
 
 ## 1.15 Procedure: write a document
 
 1. Make a directory with the document name. Use 8 characters or fewer.
 2. Copy GLOBALS.BIN from testdata/testl_pwp_saved without changes.
-3. Write PAGELIST.BIN with the entry in 1.5, item 4.
-4. Write P0000001.BIN:
+3. Divide the text into sections. Start a new section at each change between centered and normal text.
+4. Divide the sections into pages of 54 lines (1.14).
+5. Write PAGELIST.BIN with one entry for each page (1.5).
+6. For each page k, write the page file with the number k (P0000001.BIN, P0000002.BIN, ...):
    1. Copy bytes 0x00 to 0x4B from testdata/testl_pwp_saved/P0000001.BIN.
-   2. Write the page number 1 at 0x10.
+   2. Write the page number k at 0x10.
    3. Write the font slot index at 0x2A and at 0x2D.
    4. Write 0x00000000 at 0x44.
-   5. Divide the text into sections. Start a new section at each change between centered and normal text.
-   6. For each section, write the section header (1.8) and the text blocks (1.10).
+   5. For each section of the page, write the section header (1.8) and the text blocks (1.10).
 5. Do the checks in 1.16.
 
 ## 1.16 Checks before output
@@ -353,8 +366,8 @@ Draft `default.json` (field names are a suggestion; finalize in the next session
 
 ## 2.5 Open items
 
-- Multi-page output: does one generated P0000001.BIN with many sections and more than 54 lines load? If not, the writer must paginate (54 lines per page, P0000001.BIN, P0000002.BIN, ..., one PAGELIST entry per page). Test this early.
-- 15 pitch: confirm slot index 2 and the 90/91 character widths.
+- Multi-page output: one long page file loads, but the writer now makes pages like the PWP (user's choice, after an edit and re-save of TESTM12 gave odd results). TESTP / TESTP12 / TESTP15 must be loaded to confirm.
+- 15 pitch: TESTM15 loaded (slot index 2, 90-column wrap). It is not confirmed that 90 is the PWP's own wrap width.
 - Section header field at 0x1E: last-block length or cursor offset. Last-block length works.
 - Unknown codes FF 01 FF, 07, FF 80 00 00 80 FF, FF 08 FF. Not needed for the converter.
 - PWP indent / justification options: the user will look at them on the machine and bring a test document if they are worth using. They could give lists a real hanging indent.
@@ -374,6 +387,7 @@ All files are real PWP output unless marked "generated". File names are the orig
 | twopage | PWP re-save of a generated document, rewrapped to 60 and split into P0000001.BIN (54 lines) and P0000002.BIN (30 lines), with a centered line and an underlined line on page 2. Saved after a messy reformat. | Pagination, multi-page PAGELIST. Use with care. |
 | charset_10pitch | Generated character test, then re-saved by the PWP with every keyboard character typed at the end. | Character set |
 | testl_generated | Generated: 3 sections (normal, centered, normal with bold/underline/both). Loaded correctly on the PWP. | Golden output for the writer |
+| testm12_pwp_saved | PWP re-save of generated TESTM12 (one 132-line P0000001.BIN) after a small edit ("Ut" to "Uttttt" on page 2). Saved as P0000002 to P0000004; P0000001 deleted from disk. | Pagination, cross-page section links, page file numbering |
 | testl_pwp_saved | The PWP re-save of testl_generated after the user typed "aaa" into a centered line and "add" at the end. | Header template for new files. Compare writer output to it field by field, ignoring memory addresses and edited text. |
 
 ## 2.7 Test history (evidence for Part 1)
@@ -390,6 +404,8 @@ All files are real PWP output unless marked "generated". File names are the orig
 | TESTI2 | 97 lines, one P0000000.BIN, soft returns at 56 | Loaded; PWP repaginated to 2 pages and rewrapped to 60 | Single page file OK; wrap at 60 |
 | TESTJ, TESTK | 60-column wrap, space-centered title, ASCII and 0x80 to 0xFE character lists | Loaded and displayed | Character set |
 | TESTL | Native centering, sections, attributes | Loaded; edits recentered; re-saved cleanly | Section model and attribute codes correct |
+| TESTL2 | TESTL written by the Go code | Loaded | Go writer correct |
+| TESTM, TESTM12, TESTM15 | One P0000001.BIN, 10 sections, 152/132/112 lines, pitch 10/12/15, underline across a soft return | All loaded. TESTM12 edited and re-saved: 3 pages of 54/54/24 lines, odd behavior during the edit | Long single page file loads; 54 lines per page at pitch 12; slot 2 loads |
 
 ## 2.8 Tools
 
@@ -405,11 +421,12 @@ Done:
 - `pwp`: output is byte-identical to `testl_generated/P0000001.BIN`, except the header fields taken from the `testl_pwp_saved` template. Synthetic addresses follow the golden pattern: each section's blocks start on a 0x1000 boundary, 0x100 apart.
 - `convert`: reproduces the golden section text from paragraphs, including the wrap points. Attributes are turned off in reverse order. An attribute that does not continue onto the next line is turned off before the soft return.
 
-Waiting for tests on the PWP (all in `out/`):
-- TESTL2: TESTL rewritten by the Go code. Should load like TESTL.
-- TESTM / TESTM12 / TESTM15: one P0000001.BIN with 10 alternating sections, 152 / 132 / 112 lines, at pitch 10 / 12 / 15. Does a multi-section page file longer than 54 lines load, and where do the page breaks fall at each pitch? TESTM15 also tests font slot 2 and the 90-column wrap. TESTM also has an underline that continues across a soft return, which is untested. If TESTM fails, make a variant without it to isolate the cause.
+- Pagination: `pwp.Paginate` divides at 54 lines, in the same way as the PWP. `TestPagesMatchPWP` checks it against testdata/testm12_pwp_saved. `WriteDir` writes P0000001..n and an n-entry PAGELIST, and deletes old page files in the output directory.
 
-Next: Milestone 3. Markdown with goldmark, config loading (embedded `default.json`, `config.json` next to the executable, `DisallowUnknownFields`), and the CLI `md2pwp in.md [-o DIR] [--pitch N] [--dump-config]` plus `md2pwp dump FILE...`. Add pagination to `pwp` only if TESTM fails.
+Waiting for tests on the PWP (all in `out/`):
+- TESTP / TESTP12 / TESTP15: the TESTM content as 3 generated page files at pitch 10 / 12 / 15. Check that it loads, that the page breaks are as generated, and that an edit and re-save work.
+
+Next: Milestone 3. Markdown with goldmark, config loading (embedded `default.json`, `config.json` next to the executable, `DisallowUnknownFields`), and the CLI `md2pwp in.md [-o DIR] [--pitch N] [--dump-config]` plus `md2pwp dump FILE...`.
 
 Milestone 3 also writes README.md in ASD-STE100 style, with no conversational text. It must name the target model (Smith Corona PWP 425) and state the limitations: the character set, no italic, 720 KB disk formatted on the PWP, 8-character document names, untested 15 pitch, wrapped list items go back to the margin, and the warnings for code blocks, tables and HTML.
 

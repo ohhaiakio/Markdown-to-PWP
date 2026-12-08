@@ -25,10 +25,14 @@ func TestGolden(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := BuildPage(testlDoc())
+	pages, err := BuildPages(testlDoc())
 	if err != nil {
 		t.Fatal(err)
 	}
+	if len(pages) != 1 {
+		t.Fatalf("%d pages, want 1", len(pages))
+	}
+	got := pages[0]
 	if len(got) != len(want) {
 		t.Fatalf("length %d, want %d", len(got), len(want))
 	}
@@ -47,15 +51,19 @@ func TestGolden(t *testing.T) {
 	}
 }
 
+// pagelistOnePage is the entry in §1.5 item 4.
+var pagelistOnePage = []byte{0, 0, 0, 0, 0x00, 0x03, 0x11, 0xF6, 0, 0, 0, 1, 0, 0, 0, 0}
+
 func TestRoundTrip(t *testing.T) {
 	doc := testlDoc()
 	// A long section that needs several blocks, with codes near block edges.
 	long := bytes.Repeat([]byte("abc \xff`\xffdef\xffh\xff ghij\xff\r\xff"), 40)
 	doc.Sections = append(doc.Sections, Section{true, long})
-	data, err := BuildPage(doc)
+	pages, err := BuildPages(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
+	data := pages[0]
 	p := Parse(data)
 	if p.Tail != 0 || len(p.Sections) != len(doc.Sections) {
 		t.Fatalf("tail %d, %d sections", p.Tail, len(p.Sections))
@@ -89,6 +97,79 @@ func TestRoundTrip(t *testing.T) {
 			t.Errorf("block starts at %d, inside a control sequence", pos)
 		}
 		pos += len(b)
+	}
+}
+
+func TestPages(t *testing.T) {
+	para := bytes.Repeat([]byte("line\xff\r\xff"), 9)
+	para = append(para, "end\r\r"...)
+	var doc Document
+	doc.Pitch = 10
+	for i := range 14 { // 14 sections of 11 lines: 154 lines, 3 pages
+		doc.Sections = append(doc.Sections, Section{i%2 == 1, para})
+	}
+	pages, err := BuildPages(doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(pages) != 3 {
+		t.Fatalf("%d pages, want 3", len(pages))
+	}
+	var text []byte
+	var prevLast int
+	for pi, data := range pages {
+		page := pi + 1
+		p := Parse(data)
+		if p.Tail != 0 || int(be.Uint32(data[0x10:])) != page {
+			t.Errorf("page %d: tail %d, number %d", page, p.Tail, be.Uint32(data[0x10:]))
+		}
+		lines, y := 0, 72
+		for i, s := range p.Sections {
+			h := s.Header
+			text = append(text, s.Text...)
+			lines += Lines(s.Text)
+			if got := int(be.Uint16(h[0x14:])); got != y {
+				t.Errorf("page %d section %d: y %d, want %d", page, i+1, got, y)
+			}
+			y += int(be.Uint16(h[0x18:]))
+			wantPrev := []byte{0, 0, 0, byte(page), 0, byte(i)}
+			if i == 0 {
+				wantPrev = []byte{0, 0, 0, byte(page - 1), 0, byte(prevLast)}
+				if page == 1 {
+					wantPrev = bytes.Repeat([]byte{0xFF}, 6)
+				}
+			}
+			if !bytes.Equal(h[0x0C:0x12], wantPrev) {
+				t.Errorf("page %d section %d: prev link % x, want % x", page, i+1, h[0x0C:0x12], wantPrev)
+			}
+			wantNext := []byte{0, 0, 0, byte(page), 0, byte(i + 2)}
+			if i == len(p.Sections)-1 {
+				wantNext = []byte{0, 0, 0, byte(page + 1), 0, 1}
+				if page == len(pages) {
+					wantNext = bytes.Repeat([]byte{0xFF}, 6)
+				}
+				if be.Uint32(h) != 0 {
+					t.Errorf("page %d: last section has a next address", page)
+				}
+			}
+			if !bytes.Equal(h[0x06:0x0C], wantNext) {
+				t.Errorf("page %d section %d: next link % x, want % x", page, i+1, h[0x06:0x0C], wantNext)
+			}
+		}
+		if page < len(pages) && lines != 54 {
+			t.Errorf("page %d has %d lines", page, lines)
+		}
+		prevLast = len(p.Sections)
+	}
+	var all []byte
+	for _, s := range doc.Sections {
+		all = append(all, s.Text...)
+	}
+	if !bytes.Equal(text, all) {
+		t.Error("text of the pages differs from the document")
+	}
+	if got := pagelist(2); !bytes.Equal(got[:16], pagelistOnePage) || be.Uint32(got[24:]) != 2 {
+		t.Errorf("pagelist % x", got)
 	}
 }
 
